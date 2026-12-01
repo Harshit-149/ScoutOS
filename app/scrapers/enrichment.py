@@ -1,11 +1,12 @@
 import re
+import ipaddress
 import dns.resolver
 import smtplib
 import socket
 import logging
 import threading
 from typing import Optional, Dict, List, Tuple
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import httpx
@@ -27,6 +28,7 @@ class LeadEnricher:
         self.hunter_api_key = hunter_api_key
         self._domain_pattern_cache: Dict[str, Optional[str]] = {}
         self._cache_lock = threading.Lock()
+        self._waterfall_enricher = None
 
     def enrich_lead(self, lead_data: Dict) -> Dict:
         enriched = lead_data.copy()
@@ -35,7 +37,7 @@ class LeadEnricher:
         bio_contacts = self._extract_from_text(lead_data.get('bio', ''))
         if bio_contacts['email']:
             email_candidates.append((bio_contacts['email'], 'bio'))
-        if bio_contacts['phone']:
+        if bio_contacts['phone'] and not enriched.get('phone'):
             enriched['phone'] = bio_contacts['phone']
 
         website = lead_data.get('website', '')
@@ -85,12 +87,7 @@ class LeadEnricher:
                     email_candidates.append((c, 'smtp_guess'))
                     break
 
-        if self.hunter_api_key and lead_data.get('full_name') and website:
-            hunter_email = self._find_with_hunter(
-                lead_data.get('full_name'), website
-            )
-            if hunter_email:
-                email_candidates.append((hunter_email, 'hunter.io'))
+        # Paid API lookups run through the configurable waterfall below.
 
         bio_links = self._extract_bio_links(lead_data.get('bio', ''))
         if bio_links:
@@ -123,10 +120,15 @@ class LeadEnricher:
                     best = scored
 
             if best:
-                enriched['email'] = best['email']
-                enriched['email_score'] = best['score']
-                enriched['email_source'] = best['source']
-                enriched['email_verified'] = best['verified']
+                existing_email = enriched.get('email')
+                existing_score = int(enriched.get('email_score') or
+                                     (100 if enriched.get('email_verified') else 75))
+                if (not existing_email or existing_email.lower() == best['email'].lower() or
+                        (not enriched.get('email_verified') and best['score'] > existing_score)):
+                    enriched['email'] = best['email']
+                    enriched['email_score'] = best['score']
+                    enriched['email_source'] = best['source']
+                    enriched['email_verified'] = best['verified']
 
         if not enriched.get('email') and lead_data.get('full_name') and work_domain:
             enriched['possible_emails'] = self._generate_email_candidates(
@@ -134,6 +136,13 @@ class LeadEnricher:
             )
 
         enriched['lead_score'] = self._calculate_lead_score(enriched)
+        try:
+            if self._waterfall_enricher is None:
+                from app.enrichment import WaterfallEnricher
+                self._waterfall_enricher = WaterfallEnricher.from_env()
+            enriched = self._waterfall_enricher.enrich(enriched)
+        except Exception as exc:
+            logger.warning("Waterfall enrichment unavailable (%s)", type(exc).__name__)
         return enriched
 
     def _extract_from_text(self, text: str) -> Dict[str, Optional[str]]:
@@ -192,17 +201,53 @@ class LeadEnricher:
 
         return None
 
-    def _fetch_page(self, url: str) -> Optional[str]:
+    def _is_public_http_url(self, url: str) -> bool:
         try:
-            if not url.startswith('http'):
-                url = 'https://' + url
-            resp = httpx.get(url, timeout=10, headers={
-                'User-Agent': random_user_agent()
-            }, follow_redirects=True)
-            if resp.status_code == 200:
-                return resp.text
-        except Exception as e:
-            logger.debug(f"Error fetching {url}: {e}")
+            parsed = urlparse(url)
+            if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+                return False
+            host = parsed.hostname.rstrip(".").lower()
+            if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+                return False
+            addresses = {item[4][0] for item in socket.getaddrinfo(host, parsed.port or
+                         (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)}
+            return bool(addresses) and all(ipaddress.ip_address(value).is_global
+                                           for value in addresses)
+        except (OSError, ValueError, TypeError):
+            return False
+
+    def _fetch_page(self, url: str) -> Optional[str]:
+        max_bytes = 2 * 1024 * 1024
+        current = url if urlparse(url).scheme else "https://" + url
+        headers = {"User-Agent": random_user_agent()}
+        try:
+            with httpx.Client(timeout=10, follow_redirects=False) as client:
+                for _ in range(6):
+                    if not self._is_public_http_url(current):
+                        return None
+                    with client.stream("GET", current, headers=headers) as response:
+                        if response.status_code in {301, 302, 303, 307, 308}:
+                            location = response.headers.get("location")
+                            if not location:
+                                return None
+                            current = urljoin(str(response.url), location)
+                            continue
+                        if response.status_code != 200:
+                            return None
+                        content_length = response.headers.get("content-length")
+                        if content_length and int(content_length) > max_bytes:
+                            return None
+                        chunks = []
+                        total = 0
+                        for chunk in response.iter_bytes():
+                            total += len(chunk)
+                            if total > max_bytes:
+                                return None
+                            chunks.append(chunk)
+                        return b"".join(chunks).decode(response.encoding or "utf-8", errors="replace")
+        except (httpx.HTTPError, OSError, ValueError, UnicodeError) as exc:
+            host = urlparse(current).hostname or "unknown"
+            logger.info("Website fetch failed for host %s (%s)", host, type(exc).__name__)
         return None
 
     def _deep_scrape_website(self, website: str) -> Dict:
@@ -332,7 +377,7 @@ class LeadEnricher:
 
         except (smtplib.SMTPServerDisconnected, smtplib.SMTPConnectError,
                 socket.timeout, ConnectionRefusedError, OSError) as e:
-            logger.debug(f"SMTP verify failed for {email}: {e}")
+            logger.debug("SMTP verification failed (%s)", type(e).__name__)
             result['score'] += 20
 
         return result
@@ -371,7 +416,7 @@ class LeadEnricher:
             'email': email,
             'score': min(score, 100),
             'source': source,
-            'verified': smtp_result['exists'],
+            'verified': smtp_result['exists'] and not smtp_result['accept_all'],
             'accept_all': smtp_result['accept_all'],
         }
 
