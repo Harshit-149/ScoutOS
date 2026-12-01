@@ -8,7 +8,7 @@ from ..result_normalizer import normalize_fields
 class ApolloProvider(BaseProvider):
     name = "apollo"
     endpoint = "https://api.apollo.io/api/v1/people/match"
-    fields = frozenset({"email", "phone", "company", "company_domain", "job_title"})
+    fields = frozenset({"email", "company", "company_domain", "job_title"})
 
     def search(self, lead: Dict[str, Any], missing_fields: Iterable[str]) -> ProviderResult:
         missing = set(missing_fields)
@@ -21,7 +21,7 @@ class ApolloProvider(BaseProvider):
                 body[target] = value.strip()
         if not any(k in body for k in ("name", "first_name", "linkedin_url", "email")):
             return ProviderResult()
-        params = {"reveal_personal_emails": str("email" in missing).lower(),
+        params = {"reveal_personal_emails": "false",
                   # Phone reveal is asynchronous and requires polling; this CLI adapter
                   # does not claim a phone result unless Apollo returns it synchronously.
                   "reveal_phone_number": "false"}
