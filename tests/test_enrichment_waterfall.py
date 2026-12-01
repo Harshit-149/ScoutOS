@@ -116,7 +116,10 @@ class WaterfallTests(unittest.TestCase):
         check = VerificationEngine(smtp_enabled=False)
         self.assertEqual(check.verify_email("not-an-email")["status"], "invalid")
         self.assertEqual(check.verify_phone("abc")["status"], "invalid")
-        self.assertEqual(check.verify_email("jane@example.org")["status"], "risky")
+        mx_record = SimpleNamespace(preference=10, exchange="mx.example.org.")
+        with patch("app.enrichment.verification.dns.resolver.Resolver.resolve",
+                   return_value=[mx_record]):
+            self.assertEqual(check.verify_email("jane@example.org")["status"], "unverified")
 
 
 class ProviderAdapterTests(unittest.TestCase):
