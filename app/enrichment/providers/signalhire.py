@@ -37,5 +37,7 @@ class SignalHireProvider(BaseProvider):
                 elif ("phone" in kind or "mobile" in kind) and value:
                     mapped.setdefault("phone", value)
             candidate = mapped
-        candidate = dict(candidate)\n        candidate["job_title"] = candidate.get("job_title") or candidate.get("title") or candidate.get("headLine")\n        fields = normalize_fields(candidate, self.name, 0.76
+        candidate = dict(candidate)
+        candidate["job_title"] = candidate.get("job_title") or candidate.get("title") or candidate.get("headLine")
+        fields = normalize_fields(candidate, self.name, 0.76
         return ProviderResult(fields=fields, metadata={"status": item.get("status")})
