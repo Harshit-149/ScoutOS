@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import threading
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import httpx
@@ -112,6 +113,7 @@ class WaterfallEnricher:
         result = dict(lead)
         provenance = dict(result.get("field_provenance") or {})
         conflicts = list(result.get("enrichment_conflicts") or [])
+        usage = list(result.get("enrichment_provider_usage") or [])
         fields: Dict[str, FieldValue] = {}
         for key in ("email", "phone"):
             value = result.get(key)
@@ -152,16 +154,29 @@ class WaterfallEnricher:
             if not provider.supports(missing):
                 continue
             calls += 1
+            requested = sorted(missing)
+            retrieved_at = datetime.now(timezone.utc).isoformat()
             try:
                 response = provider.search(result, missing)
             except Exception as exc:
                 logger.warning("Enrichment provider %s failed (%s)", provider.name, type(exc).__name__)
+                usage.append({"provider": provider.name, "requested_fields": requested,
+                              "status": "error", "error_type": type(exc).__name__,
+                              "retrieved_at": retrieved_at})
                 continue
             if not response:
+                usage.append({"provider": provider.name, "requested_fields": requested,
+                              "status": "empty", "retrieved_at": retrieved_at})
                 continue
             if response.error:
                 logger.warning("Enrichment provider %s returned %s", provider.name, response.error)
+                usage.append({"provider": provider.name, "requested_fields": requested,
+                              "status": "error", "retrieved_at": retrieved_at})
                 continue
+            usage.append({"provider": provider.name, "requested_fields": requested,
+                          "returned_fields": sorted(response.fields),
+                          "metadata": response.metadata, "status": "success",
+                          "retrieved_at": retrieved_at})
             for name, candidate in response.fields.items():
                 if name not in {"email", "phone", "full_name", "first_name", "last_name",
                                 "company", "company_domain", "job_title", "linkedin_url"}:
@@ -212,6 +227,7 @@ class WaterfallEnricher:
 
         result["field_provenance"] = provenance
         result["enrichment_conflicts"] = conflicts
+        result["enrichment_provider_usage"] = usage
         result["enrichment_provider_calls"] = calls
         confidence_fields = {key: item for key, item in fields.items()}
         result["lead_score"] = max(int(result.get("lead_score") or 0),
