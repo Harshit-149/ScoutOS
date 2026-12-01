@@ -1,12 +1,11 @@
 """Email and phone checks kept separate from provider retrieval."""
 from __future__ import annotations
 
-import ipaddress
 import logging
 import re
 import smtplib
 import socket
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 import dns.resolver
 
