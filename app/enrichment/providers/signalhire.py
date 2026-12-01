@@ -39,7 +39,22 @@ class SignalHireProvider(BaseProvider):
                     mapped.setdefault("phone", value)
             candidate = mapped
         candidate = dict(candidate)
+        experience = candidate.get("experience")
+        if isinstance(experience, list):
+            current_job = next((job for job in experience
+                                if isinstance(job, dict) and job.get("current")), None)
+            if current_job is None:
+                current_job = next((job for job in experience if isinstance(job, dict)), {})
+            if isinstance(current_job, dict):
+                candidate.setdefault("job_title", current_job.get("position"))
+                candidate.setdefault("company_name", current_job.get("company"))
         candidate["job_title"] = candidate.get("job_title") or candidate.get("title") or candidate.get("headLine")
+        socials = candidate.get("social")
+        if isinstance(socials, list):
+            for social in socials:
+                if isinstance(social, dict) and social.get("type") == "li":
+                    candidate.setdefault("linkedin_url", social.get("link"))
+                    break
         fields = normalize_fields(candidate, self.name, 0.76)
         if isinstance(contacts, list):
             for contact in contacts:
