@@ -11,7 +11,6 @@ class ApolloProvider(BaseProvider):
     fields = frozenset({"email", "company", "company_domain", "job_title"})
 
     def search(self, lead: Dict[str, Any], missing_fields: Iterable[str]) -> ProviderResult:
-        missing = set(missing_fields)
         body: Dict[str, Any] = {}
         for key, target in (("full_name", "name"), ("first_name", "first_name"),
                             ("last_name", "last_name"), ("company_domain", "domain"),
