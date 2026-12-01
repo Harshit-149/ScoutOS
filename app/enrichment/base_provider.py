@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import random
 import time
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -48,6 +49,7 @@ class BaseProvider:
         self.max_retries = max_retries
         self.enabled = bool(self.api_key)
         self._last_request = 0.0
+        self._rate_lock = threading.Lock()
 
     def supports(self, missing_fields: Iterable[str]) -> bool:
         return self.enabled and bool(self.fields.intersection(missing_fields))
@@ -60,12 +62,13 @@ class BaseProvider:
             raise ProviderError("provider is disabled or not configured")
         kwargs.setdefault("timeout", self.timeout)
         for attempt in range(self.max_retries + 1):
-            wait = self.min_interval - (time.monotonic() - self._last_request)
-            if wait > 0:
-                time.sleep(wait)
+            with self._rate_lock:
+                wait = self.min_interval - (time.monotonic() - self._last_request)
+                if wait > 0:
+                    time.sleep(wait)
+                self._last_request = time.monotonic()
             try:
                 response = self.client.request(method, url, **kwargs)
-                self._last_request = time.monotonic()
                 if response.status_code == 429 or 500 <= response.status_code < 600:
                     if attempt < self.max_retries:
                         delay = self._retry_delay(response, attempt)
