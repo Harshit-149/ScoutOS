@@ -59,7 +59,7 @@ class WaterfallEnricher:
         self._lock = threading.Lock()
 
     @classmethod
-    def from_env(cls) -> "WaterfallEnricher":
+    def from_env(cls, api_key_overrides: Optional[Dict[str, str]] = None) -> "WaterfallEnricher":
         timeout = _bounded_int("ENRICHMENT_TIMEOUT", 15, 1, 60)
         retries = _bounded_int("ENRICHMENT_MAX_RETRIES", 2, 0, 5)
         order = [item.strip().lower() for item in os.getenv(
@@ -71,7 +71,7 @@ class WaterfallEnricher:
             if provider_cls is None:
                 logger.warning("Unknown provider in enrichment order: %s", name)
                 continue
-            key = os.getenv(f"{name.upper()}_API_KEY", "")
+            key = (api_key_overrides or {}).get(name) or os.getenv(f"{name.upper()}_API_KEY", "")
             provider = provider_cls(key, client, timeout=timeout, max_retries=retries)
             provider.enabled = _bool_env(f"ENRICHMENT_{name.upper()}_ENABLED", True) and bool(key.strip())
             providers.append(provider)
