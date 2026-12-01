@@ -8,7 +8,7 @@ from ..result_normalizer import normalize_fields
 class ContactOutProvider(BaseProvider):
     name = "contactout"
     endpoint = "https://api.contactout.com/v1/people/enrich"
-    fields = frozenset({"email", "phone", "full_name", "company", "company_domain", "job_title"})
+    fields = frozenset({"email", "phone"})
 
     def search(self, lead: Dict[str, Any], missing_fields: Iterable[str]) -> ProviderResult:
         missing = set(missing_fields)
@@ -43,7 +43,7 @@ class ContactOutProvider(BaseProvider):
         fields = normalize_fields(profile, self.name, 0.78,
                                   str(profile.get("workEmailStatus") or "unverified"))
         if "workEmail" in profile and "email" not in profile:
-            fields.update(normalize_fields({"email": profile["workEmail"],
+            fields.update(normalize_fields({"email": work_email,
                                             "email_status": profile.get("workEmailStatus")},
                                            self.name, 0.82,
                                            str(profile.get("workEmailStatus") or "unverified")))
