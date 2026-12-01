@@ -211,11 +211,18 @@ class WaterfallEnricher:
         if self.verification_enabled:
             email = fields.get("email")
             if email and email.source != "native":
+                provider_status = email.verification_status
                 outcome = self.verification.verify_email(str(email.value))
-                email.verification_status = outcome["status"]
+                result["email_provider_verification_status"] = provider_status
                 result["email_verification_status"] = outcome["status"]
                 result["email_verification_reason"] = outcome["reason"]
                 result["email_verified"] = outcome["status"] == "verified"
+                if outcome["status"] in {"verified", "risky", "invalid"}:
+                    email.verification_status = outcome["status"]
+                elif provider_status in {"verified", "risky", "invalid"}:
+                    email.verification_status = provider_status
+                else:
+                    email.verification_status = outcome["status"]
                 provenance["email"] = {"source": email.source, "confidence": email.confidence,
                                        "verification_status": email.verification_status,
                                        "retrieved_at": email.retrieved_at}
