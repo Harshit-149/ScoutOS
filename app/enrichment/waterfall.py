@@ -77,11 +77,15 @@ class WaterfallEnricher:
         required = tuple(item.strip() for item in os.getenv(
             "ENRICHMENT_REQUIRED_FIELDS", "email,phone").split(",")
                          if item.strip() in {"email", "phone", "company", "job_title"})
+        try:
+            min_confidence = max(0.0, min(1.0, float(os.getenv("ENRICHMENT_MIN_CONFIDENCE", "0.78"))))
+        except ValueError:
+            min_confidence = 0.78
         return cls(
             providers=providers,
             required_fields=required or ("email", "phone"),
             max_providers_per_lead=_bounded_int("ENRICHMENT_MAX_PROVIDERS_PER_LEAD", 4, 1, 20),
-            min_confidence=0.78,
+            min_confidence=min_confidence,
             verification_enabled=_bool_env("ENRICHMENT_VERIFICATION_ENABLED", True),
             cache_enabled=_bool_env("ENRICHMENT_CACHE_ENABLED", True),
         )
