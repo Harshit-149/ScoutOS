@@ -26,6 +26,8 @@ def normalize_fields(raw: Any, source: str, confidence: float = 0.65,
         return {}
     company = raw.get("company")
     company_data = company if isinstance(company, dict) else {}
+    organization = raw.get("organization")
+    organization_data = organization if isinstance(organization, dict) else {}
     pairs = {
         "email": first_text(raw.get("email"), raw.get("work_email"), raw.get("workEmail"),
                             raw.get("personal_email"), raw.get("personalEmail")),
@@ -34,9 +36,11 @@ def normalize_fields(raw: Any, source: str, confidence: float = 0.65,
         "first_name": first_text(raw.get("first_name"), raw.get("firstName")),
         "last_name": first_text(raw.get("last_name"), raw.get("lastName")),
         "company": first_text(raw.get("company_name"), raw.get("organization_name"),
-                              company_data.get("name"), raw.get("company")),
+                              company_data.get("name"), organization_data.get("name"),
+                              raw.get("company")),
         "company_domain": first_text(raw.get("company_domain"), raw.get("domain"),
-                                     company_data.get("domain")),
+                                     company_data.get("domain"), organization_data.get("domain"),
+                                     organization_data.get("primary_domain")),
         "job_title": first_text(raw.get("job_title"), raw.get("title"), raw.get("headline")),
         "linkedin_url": first_text(raw.get("linkedin_url"), raw.get("linkedinUrl"),
                                    raw.get("url")),
