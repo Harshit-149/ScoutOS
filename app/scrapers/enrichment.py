@@ -573,7 +573,7 @@ class LeadEnricher:
             if data.get('data', {}).get('email'):
                 return data['data']['email']
         except Exception as e:
-            logger.debug(f"Hunter.io error: {e}")
+            logger.debug("Hunter.io lookup failed (%s)", type(e).__name__)
 
         return None
 
@@ -618,7 +618,7 @@ class LeadEnricher:
                 try:
                     enriched.append(future.result())
                 except Exception as e:
-                    logger.error(f"Enrichment error: {e}")
+                    logger.error("Enrichment failed (%s)", type(e).__name__)
                     enriched.append(futures[future])
 
         return enriched
