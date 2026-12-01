@@ -98,7 +98,19 @@ After scraping, Scout enriches leads with verified email addresses:
 7. Verifies each candidate against the mail server via SMTP
 8. Scores confidence 0-100% based on source and verification
 
-No paid API required. Optional Hunter.io support for additional coverage.
+Native bio and website extraction runs first. Optional API enrichment then uses a sequential, field-aware waterfall: Apollo → Hunter → SignalHire → ContactOut by default. Providers without credentials or explicitly disabled are skipped. The waterfall stops when configured required fields meet the confidence threshold, and asks each provider only for the fields still missing where the API supports field selection. Existing verified or stronger values are retained; conflicting lower-quality candidates are recorded in `enrichment_conflicts`.
+
+Provider credentials and order are configured in `.env` (see `.env.example`). Set `ENRICHMENT_PROVIDER_ORDER` to reorder providers, or set an `ENRICHMENT_<PROVIDER>_ENABLED=false` flag to disable one. `ENRICHMENT_MAX_PROVIDERS_PER_LEAD`, request timeouts, bounded retries, response caching, and verification are configurable.
+
+Email and phone retrieval is kept separate from verification. Emails receive format, MX, and optional SMTP checks; catch-all domains are marked risky. SMTP acceptance is a signal and does not prove deliverability. Phone numbers receive conservative length/normalization checks; no country-specific validity is inferred without a numbering library. Each enriched field includes source, confidence, verification status, and retrieval time in `field_provenance`.
+
+Provider status and limitations:
+- **Apollo:** implemented against the synchronous People Enrichment endpoint. Phone reveal requires asynchronous polling; this adapter does not request or claim asynchronous phone results.
+- **Hunter:** implemented against the Email Finder endpoint; it can fill email only.
+- **SignalHire:** implemented against the synchronous `withoutWaterfall` Person API, which avoids a callback server but searches internal data only and can have lower contact coverage than SignalHire's asynchronous mode. A LinkedIn profile URL is required.
+- **ContactOut:** implemented against the People Enrich endpoint and requests only missing work email and/or phone fields. Account access and available credits depend on the ContactOut plan.
+
+Provider pricing is plan-specific and not estimated by Scout. The per-lead provider-call limit and cache reduce unnecessary repeated lookups; no unsupported cost estimates are recorded.
 
 ## Limitations
 
@@ -116,3 +128,12 @@ No paid API required. Optional Hunter.io support for additional coverage.
 ## License
 
 MIT
+
+
+## Waterfall Configuration
+
+Copy the provider settings from `.env.example` into `.env` and add only the provider keys you use. Missing optional keys do not stop Scout. Set `ENRICHMENT_PROVIDER_ORDER` to a comma-separated order from `apollo,hunter,signalhire,contactout`; set any `ENRICHMENT_<PROVIDER>_ENABLED=false` to skip that provider. `ENRICHMENT_REQUIRED_FIELDS` defaults to `email,phone`. The waterfall checks the next provider only while a required field is missing or below the configured quality threshold. The default cache is in-process and does not persist personal contact data to disk.
+
+Retries are bounded by `ENRICHMENT_MAX_RETRIES`; transient rate-limit and server responses honor `Retry-After` when present. Requests use `ENRICHMENT_TIMEOUT`. The native website scraper accepts only HTTP/HTTPS targets that resolve to public IP addresses, validates redirect destinations, and limits response bodies.
+
+Run automated tests with `python -m unittest discover -s tests`. Tests use mock provider responses and do not make paid API calls.
