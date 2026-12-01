@@ -6,15 +6,15 @@
 
 > **Early access** — Scout is a CLI tool right now. A full web app with dashboard, CRM, and team features is in development. Looking for testers and feedback. Join the [Discord](https://discord.gg/eneDNUbzcc) or open an issue.
 
-Lead generation tool for appointment setters. Scrapes profiles from 8 platforms, enriches them with verified emails using SMTP verification and company domain detection, and exports to CSV.
+Lead generation tool for appointment setters. Scrapes profiles from 8 platforms, enriches contact details with native extraction and optional provider APIs, records field provenance and verification state, and exports to CSV.
 
 ![Scout CLI](screenshot.png)
 
 ## Install
 
 ```bash
-git clone https://github.com/kiryano/Scout.git
-cd Scout
+git clone https://github.com/Harshit-149/ScoutOS.git
+cd ScoutOS
 pip install -r requirements.txt
 cp .env.example .env
 ```
@@ -46,7 +46,8 @@ Interactive CLI for scraping profiles, enriching leads with contact info, and ex
 ## Features
 
 - 8 platform scrapers with consistent output format
-- Email enrichment with SMTP verification (no paid API needed)
+- Native contact extraction and an optional sequential waterfall across four enrichment providers
+- Email format, DNS/MX, and optional SMTP verification (SMTP acceptance is not proof of deliverability)
 - Company domain detection from headline/bio
 - Email pattern detection (first.last@company.com patterns)
 - Lead scoring (0-100)
