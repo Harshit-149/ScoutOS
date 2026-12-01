@@ -3,8 +3,11 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-PROVIDER_RELIABILITY = {"native": 0.78, "apollo": 0.82, "hunter": 0.84,
-                        "signalhire": 0.82, "contactout": 0.82}
+PROVIDER_RELIABILITY = {
+    "native": 0.78, "bio": 0.92, "website": 0.82, "contact_page": 0.82,
+    "bio_link": 0.78, "pattern": 0.65, "smtp_guess": 0.70, "hunter.io": 0.84,
+    "apollo": 0.82, "hunter": 0.84, "signalhire": 0.82, "contactout": 0.82,
+}
 
 
 def score_field(field_name: str, candidate: Any, existing: Any = None,
