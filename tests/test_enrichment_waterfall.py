@@ -1,6 +1,9 @@
 """Offline tests for the provider waterfall and response adapters."""
 import json
+import os
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 
@@ -12,6 +15,7 @@ from app.enrichment.providers.signalhire import SignalHireProvider
 from app.enrichment.result_normalizer import normalize_fields
 from app.enrichment.verification import VerificationEngine
 from app.enrichment.waterfall import WaterfallEnricher
+from app.scrapers.enrichment import LeadEnricher
 
 
 class StubProvider:
