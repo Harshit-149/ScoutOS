@@ -42,7 +42,8 @@ class ContactOutProvider(BaseProvider):
         profile = payload["profile"]
         fields = normalize_fields(profile, self.name, 0.78,
                                   str(profile.get("workEmailStatus") or "unverified"))
-        if "workEmail" in profile and "email" not in profile:
+        work_email = profile.get("work_email") or profile.get("workEmail")
+        if work_email:
             fields.update(normalize_fields({"email": work_email,
                                             "email_status": profile.get("workEmailStatus")},
                                            self.name, 0.82,
