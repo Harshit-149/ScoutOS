@@ -169,6 +169,10 @@ class WaterfallEnricher:
                 current = fields.get(name)
                 if current and str(current.value).casefold() == str(candidate.value).casefold():
                     current.confidence = min(1.0, current.confidence + 0.05)
+                    if name in provenance:
+                        provenance[name]["confidence"] = current.confidence
+                        provenance[name]["agreement_count"] = int(
+                            provenance[name].get("agreement_count", 0)) + 1
                     continue
                 if current and self._quality(candidate) <= self._quality(current):
                     if name in {"email", "phone"}:
