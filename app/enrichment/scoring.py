@@ -12,7 +12,7 @@ def score_field(field_name: str, candidate: Any, existing: Any = None,
     confidence = float(getattr(candidate, "confidence", 0.0) or 0.0)
     source = getattr(candidate, "source", "unknown")
     base = PROVIDER_RELIABILITY.get(source, 0.55)
-    score = max(base, min(1.0, confidence))
+    score = min(base, min(1.0, confidence)) if confidence > 0 else base
     status = getattr(candidate, "verification_status", "unknown")
     if status == "verified":
         score += 0.12
