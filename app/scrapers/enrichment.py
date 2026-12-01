@@ -586,7 +586,7 @@ class LeadEnricher:
                 score += 5
         if lead_data.get('phone'):
             score += 30
-        if lead_data.get('is_verified'):
+        if lead_data.get('email_verified') or lead_data.get('is_verified'):
             score += 10
 
         followers = lead_data.get('follower_count', 0)
