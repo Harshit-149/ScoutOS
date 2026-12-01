@@ -50,6 +50,10 @@ def normalize_fields(raw: Any, source: str, confidence: float = 0.65,
             if not EMAIL_RE.fullmatch(value):
                 continue
             status = str(raw.get("email_status") or raw.get("workEmailStatus") or email_status).lower()
+            status_map = {"valid": "verified", "deliverable": "verified",
+                          "accept_all": "risky", "catch_all": "risky",
+                          "undeliverable": "invalid"}
+            status = status_map.get(status, status)
             if status not in {"verified", "unverified", "risky", "invalid", "unknown"}:
                 status = "unverified"
         elif key == "phone":
