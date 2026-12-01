@@ -112,6 +112,32 @@ class WaterfallTests(unittest.TestCase):
         self.assertEqual(first["email"], second["email"])
         self.assertEqual(len(provider.calls), 1)
 
+    def test_disabled_provider_is_skipped(self):
+        disabled = StubProvider("apollo", {"email"}, ProviderResult(), enabled=False)
+        result = self.make_waterfall([disabled], required_fields=("email",)).enrich(
+            {"full_name": "Jane Doe"})
+        self.assertEqual(disabled.calls, [])
+        self.assertEqual(result["enrichment_provider_calls"], 0)
+
+    def test_provider_order_and_missing_credentials_are_configurable(self):
+        env = {"ENRICHMENT_PROVIDER_ORDER": "hunter,apollo",
+               "HUNTER_API_KEY": "test-key", "APOLLO_API_KEY": ""}
+        with patch.dict(os.environ, env, clear=True):
+            waterfall = WaterfallEnricher.from_env()
+            self.assertEqual([p.name for p in waterfall.providers], ["hunter", "apollo"])
+            self.assertTrue(waterfall.providers[0].enabled)
+            self.assertFalse(waterfall.providers[1].enabled)
+            waterfall.providers[0].client.close()
+
+    def test_website_scraper_blocks_private_ip_targets(self):
+        enricher = LeadEnricher()
+        private = [(2, 1, 6, "", ("127.0.0.1", 80))]
+        public = [(2, 1, 6, "", ("93.184.216.34", 80))]
+        with patch("app.scrapers.enrichment.socket.getaddrinfo", return_value=private):
+            self.assertFalse(enricher._is_public_http_url("http://example.org"))
+        with patch("app.scrapers.enrichment.socket.getaddrinfo", return_value=public):
+            self.assertTrue(enricher._is_public_http_url("http://example.org"))
+
     def test_normalizer_handles_malformed_types(self):
         self.assertEqual(normalize_fields(["unexpected"], "apollo"), {})
         self.assertNotIn("email", normalize_fields({"email": ["not-an-email"]}, "apollo"))
