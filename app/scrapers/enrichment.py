@@ -139,7 +139,7 @@ class LeadEnricher:
         try:
             if self._waterfall_enricher is None:
                 from app.enrichment import WaterfallEnricher
-                self._waterfall_enricher = WaterfallEnricher.from_env()
+                self._waterfall_enricher = WaterfallEnricher.from_env(\n                    {\"hunter\": self.hunter_api_key} if self.hunter_api_key else None\n                )
             enriched = self._waterfall_enricher.enrich(enriched)
         except Exception as exc:
             logger.warning("Waterfall enrichment unavailable (%s)", type(exc).__name__)
