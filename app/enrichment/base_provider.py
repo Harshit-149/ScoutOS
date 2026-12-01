@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import json
 import random
 import time
 import threading
@@ -61,6 +62,7 @@ class BaseProvider:
         if not self.enabled:
             raise ProviderError("provider is disabled or not configured")
         kwargs.setdefault("timeout", self.timeout)
+        max_response_bytes = 5 * 1024 * 1024
         for attempt in range(self.max_retries + 1):
             with self._rate_lock:
                 wait = self.min_interval - (time.monotonic() - self._last_request)
@@ -68,20 +70,30 @@ class BaseProvider:
                     time.sleep(wait)
                 self._last_request = time.monotonic()
             try:
-                response = self.client.request(method, url, **kwargs)
-                if response.status_code == 429 or 500 <= response.status_code < 600:
-                    if attempt < self.max_retries:
-                        delay = self._retry_delay(response, attempt)
-                        logger.warning("%s transient HTTP %s; retry %d/%d",
-                                       self.name, response.status_code, attempt + 1, self.max_retries)
-                        time.sleep(delay)
-                        continue
-                if response.status_code >= 400:
-                    raise ProviderError(f"{self.name} returned HTTP {response.status_code}")
-                if len(response.content) > 5 * 1024 * 1024:
-                    raise ProviderError(f"{self.name} returned an oversized response")
+                with self.client.stream(method, url, **kwargs) as response:
+                    if response.status_code == 429 or 500 <= response.status_code < 600:
+                        if attempt < self.max_retries:
+                            delay = self._retry_delay(response, attempt)
+                            logger.warning("%s transient HTTP %s; retry %d/%d",
+                                           self.name, response.status_code, attempt + 1, self.max_retries)
+                            time.sleep(delay)
+                            continue
+                    if response.status_code >= 400:
+                        raise ProviderError(f"{self.name} returned HTTP {response.status_code}")
+                    content_length = response.headers.get("content-length")
+                    if content_length:
+                        try:
+                            if int(content_length) > max_response_bytes:
+                                raise ProviderError(f"{self.name} returned an oversized response")
+                        except ValueError:
+                            pass
+                    body = bytearray()
+                    for chunk in response.iter_bytes():
+                        body.extend(chunk)
+                        if len(body) > max_response_bytes:
+                            raise ProviderError(f"{self.name} returned an oversized response")
                 try:
-                    return response.json()
+                    return json.loads(body)
                 except (ValueError, TypeError) as exc:
                     raise ProviderError(f"{self.name} returned malformed JSON") from exc
             except ProviderError:
