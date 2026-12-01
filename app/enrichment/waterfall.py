@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import threading
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import httpx
 
@@ -37,20 +37,23 @@ def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
 
 
 class WaterfallEnricher:
-    """Runs enabled providers in priority order, requesting only low-quality fields."""
+    """Run enabled providers in priority order, querying fields below quality threshold."""
 
     def __init__(self, providers: Optional[List[BaseProvider]] = None,
                  required_fields: Optional[Iterable[str]] = None,
                  max_providers_per_lead: int = 4, min_confidence: float = 0.78,
                  verification: Optional[VerificationEngine] = None,
-                 verification_enabled: bool = True):
+                 verification_enabled: bool = True, cache_enabled: bool = True):
         self.client: Optional[httpx.Client] = None
-        self.providers = providers if providers is not None else self._providers_from_env()
+        if providers is None:
+            providers, self.client = self._providers_from_env()
+        self.providers = providers
         self.required_fields = tuple(required_fields or ("email", "phone"))
         self.max_providers_per_lead = max(1, max_providers_per_lead)
         self.min_confidence = min(1.0, max(0.0, min_confidence))
-        self.verification = verification or VerificationEngine(smtp_enabled=verification_enabled)
         self.verification_enabled = verification_enabled
+        self.cache_enabled = cache_enabled
+        self.verification = verification or VerificationEngine(smtp_enabled=verification_enabled)
         self._cache: Dict[str, Dict[str, FieldValue]] = {}
         self._lock = threading.Lock()
 
@@ -58,46 +61,48 @@ class WaterfallEnricher:
     def from_env(cls) -> "WaterfallEnricher":
         timeout = _bounded_int("ENRICHMENT_TIMEOUT", 15, 1, 60)
         retries = _bounded_int("ENRICHMENT_MAX_RETRIES", 2, 0, 5)
-        order = [x.strip().lower() for x in os.getenv(
-            "ENRICHMENT_PROVIDER_ORDER", ",".join(DEFAULT_ORDER)).split(",") if x.strip()]
+        order = [item.strip().lower() for item in os.getenv(
+            "ENRICHMENT_PROVIDER_ORDER", ",".join(DEFAULT_ORDER)).split(",") if item.strip()]
         client = httpx.Client(limits=httpx.Limits(max_connections=10, max_keepalive_connections=5))
         providers = []
         for name in order:
             provider_cls = PROVIDERS.get(name)
-            if not provider_cls:
-                logger.warning("Unknown enrichment provider in configured order: %s", name)
-                continue
-            api_key = os.getenv(f"{name.upper()}_API_KEY", "")
-            enabled = _bool_env(f"ENRICHMENT_{name.upper()}_ENABLED", True)
-            provider = provider_cls(api_key, client, timeout=timeout, max_retries=retries)
-            provider.enabled = enabled and bool(api_key.strip())
-            providers.append(provider)
-        required = tuple(x.strip() for x in os.getenv(
-            "ENRICHMENT_REQUIRED_FIELDS", "email,phone").split(",")
-                         if x.strip() in {"email", "phone", "company", "job_title"})
-        return cls(providers, required or ("email", "phone"),
-                   _bounded_int("ENRICHMENT_MAX_PROVIDERS_PER_LEAD", 4, 1, 20),
-                   min_confidence=0.78,
-                   verification_enabled=_bool_env("ENRICHMENT_VERIFICATION_ENABLED", True))
-
-    def _providers_from_env(self) -> List[BaseProvider]:
-        timeout = _bounded_int("ENRICHMENT_TIMEOUT", 15, 1, 60)
-        retries = _bounded_int("ENRICHMENT_MAX_RETRIES", 2, 0, 5)
-        client = httpx.Client(limits=httpx.Limits(max_connections=10, max_keepalive_connections=5))
-        self.client = client
-        order = [x.strip().lower() for x in os.getenv(
-            "ENRICHMENT_PROVIDER_ORDER", ",".join(DEFAULT_ORDER)).split(",") if x.strip()]
-        result = []
-        for name in order:
-            provider_cls = PROVIDERS.get(name)
-            if not provider_cls:
-                logger.warning("Unknown enrichment provider in configured order: %s", name)
+            if provider_cls is None:
+                logger.warning("Unknown provider in enrichment order: %s", name)
                 continue
             key = os.getenv(f"{name.upper()}_API_KEY", "")
             provider = provider_cls(key, client, timeout=timeout, max_retries=retries)
             provider.enabled = _bool_env(f"ENRICHMENT_{name.upper()}_ENABLED", True) and bool(key.strip())
-            result.append(provider)
-        return result
+            providers.append(provider)
+        required = tuple(item.strip() for item in os.getenv(
+            "ENRICHMENT_REQUIRED_FIELDS", "email,phone").split(",")
+                         if item.strip() in {"email", "phone", "company", "job_title"})
+        return cls(
+            providers=providers,
+            required_fields=required or ("email", "phone"),
+            max_providers_per_lead=_bounded_int("ENRICHMENT_MAX_PROVIDERS_PER_LEAD", 4, 1, 20),
+            min_confidence=0.78,
+            verification_enabled=_bool_env("ENRICHMENT_VERIFICATION_ENABLED", True),
+            cache_enabled=_bool_env("ENRICHMENT_CACHE_ENABLED", True),
+        )
+
+    def _providers_from_env(self) -> Tuple[List[BaseProvider], httpx.Client]:
+        timeout = _bounded_int("ENRICHMENT_TIMEOUT", 15, 1, 60)
+        retries = _bounded_int("ENRICHMENT_MAX_RETRIES", 2, 0, 5)
+        order = [item.strip().lower() for item in os.getenv(
+            "ENRICHMENT_PROVIDER_ORDER", ",".join(DEFAULT_ORDER)).split(",") if item.strip()]
+        client = httpx.Client(limits=httpx.Limits(max_connections=10, max_keepalive_connections=5))
+        providers = []
+        for name in order:
+            provider_cls = PROVIDERS.get(name)
+            if provider_cls is None:
+                logger.warning("Unknown provider in enrichment order: %s", name)
+                continue
+            key = os.getenv(f"{name.upper()}_API_KEY", "")
+            provider = provider_cls(key, client, timeout=timeout, max_retries=retries)
+            provider.enabled = _bool_env(f"ENRICHMENT_{name.upper()}_ENABLED", True) and bool(key.strip())
+            providers.append(provider)
+        return providers, client
 
     def enrich(self, lead: Dict[str, Any]) -> Dict[str, Any]:
         result = dict(lead)
@@ -106,19 +111,31 @@ class WaterfallEnricher:
         fields: Dict[str, FieldValue] = {}
         for key in ("email", "phone"):
             value = result.get(key)
-            if isinstance(value, str) and value.strip():
-                status = "verified" if key == "email" and result.get("email_verified") else "unverified"
-                fields[key] = FieldValue(value=value, source=str(result.get(f"{key}_source") or "native"),
-                                         confidence=(float(result.get(f"{key}_score") or 0) / 100
-                                                     if key == "email" and result.get("email_score") else
-                                                     0.94 if status == "verified" else 0.72),
-                                         verification_status=status)
+            if not isinstance(value, str) or not value.strip():
+                continue
+            status = "unknown"
+            if key == "email":
+                status = "verified" if result.get("email_verified") else "unverified"
+            confidence = (float(result.get("email_score") or 0) / 100
+                          if key == "email" and result.get("email_score") else
+                          0.94 if status == "verified" else 0.72)
+            fields[key] = FieldValue(value=value, source=str(result.get(f"{key}_source") or "native"),
+                                     confidence=confidence, verification_status=status)
+            provenance.setdefault(key, {"source": fields[key].source, "confidence": confidence,
+                                        "verification_status": status,
+                                        "retrieved_at": fields[key].retrieved_at})
+
         cache_key = self._cache_key(result)
-        with self._lock:
-            cached = dict(self._cache.get(cache_key, {}))
-        for key, item in cached.items():
-            if key not in fields:
-                fields[key] = item
+        if self.cache_enabled:
+            with self._lock:
+                cached = dict(self._cache.get(cache_key, {}))
+            for key, item in cached.items():
+                if key not in fields:
+                    fields[key] = item
+                    result[key] = item.value
+                    provenance[key] = {"source": item.source, "confidence": item.confidence,
+                                       "verification_status": item.verification_status,
+                                       "retrieved_at": item.retrieved_at}
 
         calls = 0
         for provider in self.providers:
@@ -136,9 +153,10 @@ class WaterfallEnricher:
             except Exception as exc:
                 logger.warning("Enrichment provider %s failed (%s)", provider.name, type(exc).__name__)
                 continue
-            if not response or response.error:
-                if response and response.error:
-                    logger.warning("Enrichment provider %s returned %s", provider.name, response.error)
+            if not response:
+                continue
+            if response.error:
+                logger.warning("Enrichment provider %s returned %s", provider.name, response.error)
                 continue
             for name, candidate in response.fields.items():
                 if name not in {"email", "phone", "full_name", "first_name", "last_name",
@@ -146,7 +164,7 @@ class WaterfallEnricher:
                     continue
                 current = fields.get(name)
                 if current and str(current.value).casefold() == str(candidate.value).casefold():
-                    candidate.confidence = min(1.0, candidate.confidence + 0.05)
+                    current.confidence = min(1.0, current.confidence + 0.05)
                     continue
                 if current and self._quality(candidate) <= self._quality(current):
                     if name in {"email", "phone"}:
@@ -163,12 +181,13 @@ class WaterfallEnricher:
                     result["email_score"] = round(candidate.confidence * 100)
                 elif name == "phone":
                     result["phone_source"] = candidate.source
-            with self._lock:
-                self._cache[cache_key] = dict(fields)
+            if self.cache_enabled:
+                with self._lock:
+                    self._cache[cache_key] = dict(fields)
 
         if self.verification_enabled:
             email = fields.get("email")
-            if email:
+            if email and email.source != "native":
                 outcome = self.verification.verify_email(str(email.value))
                 email.verification_status = outcome["status"]
                 result["email_verification_status"] = outcome["status"]
@@ -177,30 +196,32 @@ class WaterfallEnricher:
                 provenance["email"] = {"source": email.source, "confidence": email.confidence,
                                        "verification_status": email.verification_status,
                                        "retrieved_at": email.retrieved_at}
-                if result.get("phone"):
-                    phone_check = self.verification.verify_phone(str(result["phone"]))
-                    result["phone_verification_status"] = phone_check["status"]
-                    if phone_check.get("normalized"):
-                        result["phone"] = phone_check["normalized"]
+            if result.get("phone"):
+                phone_check = self.verification.verify_phone(str(result["phone"]))
+                result["phone_verification_status"] = phone_check["status"]
+                if phone_check.get("normalized"):
+                    result["phone"] = phone_check["normalized"]
+
         result["field_provenance"] = provenance
         result["enrichment_conflicts"] = conflicts
         result["enrichment_provider_calls"] = calls
+        confidence_fields = {key: item for key, item in fields.items()}
         result["lead_score"] = max(int(result.get("lead_score") or 0),
-                                   round(100 * sum(score_field(k, v) for k, v in fields.items()) /
-                                         max(1, len(fields))))
+                                   round(100 * sum(score_field(key, value)
+                                                   for key, value in confidence_fields.items()) /
+                                         max(1, len(confidence_fields))))
         return result
 
     def _quality(self, field: Optional[FieldValue]) -> float:
         if not field:
             return 0.0
-        status = field.verification_status
-        if status == "invalid":
+        if field.verification_status == "invalid":
             return 0.0
         return score_field("", field)
 
     @staticmethod
     def _cache_key(lead: Dict[str, Any]) -> str:
         identity = {key: lead.get(key) for key in
-                    ("linkedin_url", "email", "full_name", "company_domain", "website")}
+                    ("linkedin_url", "full_name", "company_domain", "website")}
         serialized = json.dumps(identity, sort_keys=True, default=str).casefold()
         return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
