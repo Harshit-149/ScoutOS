@@ -111,9 +111,12 @@ class WaterfallEnricher:
 
     def enrich(self, lead: Dict[str, Any]) -> Dict[str, Any]:
         result = dict(lead)
-        provenance = dict(result.get("field_provenance") or {})
-        conflicts = list(result.get("enrichment_conflicts") or [])
-        usage = list(result.get("enrichment_provider_usage") or [])
+        raw_provenance = result.get("field_provenance")
+        provenance = dict(raw_provenance) if isinstance(raw_provenance, dict) else {}
+        raw_conflicts = result.get("enrichment_conflicts")
+        conflicts = list(raw_conflicts) if isinstance(raw_conflicts, list) else []
+        raw_usage = result.get("enrichment_provider_usage")
+        usage = list(raw_usage) if isinstance(raw_usage, list) else []
         fields: Dict[str, FieldValue] = {}
         for key in ("email", "phone"):
             value = result.get(key)
