@@ -8,7 +8,7 @@ from ..result_normalizer import normalize_fields
 class SignalHireProvider(BaseProvider):
     name = "signalhire"
     endpoint = "https://www.signalhire.com/api/v1/candidate/search"
-    fields = frozenset({"email", "phone", "company", "job_title"})
+    fields = frozenset({"email", "phone", "company", "job_title"})\n    min_interval = 12.0
 
     def search(self, lead: Dict[str, Any], missing_fields: Iterable[str]) -> ProviderResult:
         linkedin = lead.get("linkedin_url")
@@ -39,5 +39,16 @@ class SignalHireProvider(BaseProvider):
             candidate = mapped
         candidate = dict(candidate)
         candidate["job_title"] = candidate.get("job_title") or candidate.get("title") or candidate.get("headLine")
-        fields = normalize_fields(candidate, self.name, 0.76
+        fields = normalize_fields(candidate, self.name, 0.76)
+        if isinstance(contacts, list):
+            for contact in contacts:
+                if not isinstance(contact, dict):
+                    continue
+                kind = str(contact.get("type") or "").lower()
+                field_name = "email" if kind == "email" else "phone" if kind == "phone" else None
+                field_value = fields.get(field_name) if field_name else None
+                rating = contact.get("rating")
+                if field_value and isinstance(rating, (int, float)):
+                    field_value.confidence = min(0.82, max(0.0, float(rating) / 100 * 0.82))
+                    field_value.verification_status = "unverified"
         return ProviderResult(fields=fields, metadata={"status": item.get("status")})
