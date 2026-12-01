@@ -8,7 +8,7 @@ from ..result_normalizer import normalize_fields
 class HunterProvider(BaseProvider):
     name = "hunter"
     endpoint = "https://api.hunter.io/v2/email-finder"
-    fields = frozenset({"email"})
+    fields = frozenset({"email"})\n    min_interval = 1 / 15
 
     def search(self, lead: Dict[str, Any], missing_fields: Iterable[str]) -> ProviderResult:
         if "email" not in set(missing_fields):
