@@ -8,7 +8,7 @@ from ..result_normalizer import normalize_fields
 class ContactOutProvider(BaseProvider):
     name = "contactout"
     endpoint = "https://api.contactout.com/v1/people/enrich"
-    fields = frozenset({"email", "phone"})
+    fields = frozenset({"email", "phone"})\n    min_interval = 1.0
 
     def search(self, lead: Dict[str, Any], missing_fields: Iterable[str]) -> ProviderResult:
         missing = set(missing_fields)
