@@ -8,7 +8,8 @@ from ..result_normalizer import normalize_fields
 class SignalHireProvider(BaseProvider):
     name = "signalhire"
     endpoint = "https://www.signalhire.com/api/v1/candidate/search"
-    fields = frozenset({"email", "phone", "company", "job_title"})\n    min_interval = 12.0
+    fields = frozenset({"email", "phone", "company", "job_title"})
+    min_interval = 12.0
 
     def search(self, lead: Dict[str, Any], missing_fields: Iterable[str]) -> ProviderResult:
         linkedin = lead.get("linkedin_url")
