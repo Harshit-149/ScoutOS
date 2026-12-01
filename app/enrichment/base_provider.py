@@ -75,6 +75,8 @@ class BaseProvider:
                         continue
                 if response.status_code >= 400:
                     raise ProviderError(f"{self.name} returned HTTP {response.status_code}")
+                if len(response.content) > 5 * 1024 * 1024:
+                    raise ProviderError(f"{self.name} returned an oversized response")
                 try:
                     return response.json()
                 except (ValueError, TypeError) as exc:
